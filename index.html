@@ -13,15 +13,27 @@ input,select{width:100%;margin:4px 0}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:8px}.grid button{min-height:92px;text-align:left}.grid b{display:block}
 .note{background:var(--hi);color:#1d2b24;border-radius:10px;padding:10px 12px;margin:8px 0}
 nav{position:fixed;bottom:0;left:0;right:0;display:flex;gap:4px;padding:8px;background:var(--card)}nav button{flex:1;padding:4px}
-</style></head><body>
-<small id="status"></small><main id="isi"></main>
-<nav><button data-t="jual">Jual</button><button data-t="bon">Bon</button><button data-t="toko">Toko</button><button data-t="malam">Tutup hari</button></nav>
+body{font-family:'Plus Jakarta Sans',system-ui,sans-serif}
+header{background:var(--go);color:#fff;border-radius:18px;padding:14px 16px;margin-bottom:12px}header b{font-size:1.4rem;display:block}
+.grid button,.row,.box{background:var(--card);border:0;border-radius:14px;box-shadow:0 1px 3px #0002}
+.row{padding:12px;margin-bottom:8px}.box{padding:14px;margin-bottom:10px}
+.grid b{font-size:1.2rem;color:var(--go);margin:4px 0}.grid button.pilih{outline:3px solid var(--go)}
+@media(prefers-color-scheme:dark){.grid b{color:#7fd6a8}}
+.go{border:0;border-radius:14px;min-height:56px}
+nav{box-shadow:0 -2px 8px #0002}nav button{border:0;font-size:.85rem}nav .aktif{background:var(--go);color:#fff}
+dialog{width:min(420px,94vw);border:0;border-radius:18px;padding:18px;background:var(--card);color:var(--ink)}dialog::backdrop{background:#0009}
+.cepat{display:flex;gap:6px;flex-wrap:wrap}.cepat button{flex:1}
+#toast{position:fixed;left:12px;right:12px;bottom:84px;background:var(--hi);color:#1d2b24;border-radius:12px;padding:14px;font-weight:700;text-align:center}#toast:empty{display:none}
+</style>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;700&display=swap"></head><body>
+<header><b id="judul"></b><small id="status"></small></header><main id="isi"></main><div id="toast" role="status"></div><dialog id="dlg"></dialog>
+<nav><button data-t="jual">🛒<br>Jual</button><button data-t="bon">📒<br>Bon</button><button data-t="toko">📦<br>Toko</button><button data-t="malam">🌙<br>Tutup hari</button></nav>
 <script>
 const $ = id => document.getElementById(id), KEY = 'warungV2';
 const rp = n => 'Rp' + Number(n).toLocaleString('id-ID');
 const esc = s => String(s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
 let db = JSON.parse(localStorage.getItem(KEY) || '{"ev":[],"url":"","kunci":"","pos":0,"pin":""}');
-let cart = {}, halaman = 'jual', kirim = false;
+let cart = {}, halaman = 'jual', kirim = false, cari = '', buka_sampai = 0, jeda;
 const simpan = () => { try { localStorage.setItem(KEY, JSON.stringify(db)); return true; } catch (e) { alert('GAGAL menyimpan. Cek memori perangkat.'); return false; } };
 // Semua data berupa catatan kejadian; stok dan bon dihitung dari catatan itu.
 function hitung() {
@@ -62,15 +74,33 @@ async function sinkron() {
   } catch (e) { status('Belum bisa mengirim, dicoba lagi nanti'); }
   kirim = false;
 }
-const angka = (t, min) => { const s = prompt(t), n = Number(s); if (s === null) return null; if (!Number.isInteger(n) || n < min || n > 1e8) { alert('Isi angka bulat yang wajar.'); return null; } return n; };
-const teks = t => (prompt(t) || '').trim().slice(0, 40);
+const toast = t => { $('toast').textContent = t; clearTimeout(jeda); jeda = setTimeout(() => $('toast').textContent = '', 5000); };
+// Satu formulir untuk semua isian. Kolom angka ditolak kalau tidak wajar.
+function form(judul, kolom, tombol = 'Simpan', cepat) {
+  return new Promise(selesai => {
+    const d = $('dlg');
+    d.innerHTML = `<form><h3>${esc(judul)}</h3>` + kolom.map(k =>
+      `<label>${k.label}<input name="${k.k}" value="${esc(k.val ?? '')}" ${k.min === undefined ? `type="${k.type || 'text'}" maxlength="200"` : `type="number" inputmode="numeric" min="${k.min}" max="100000000" step="1"`} ${k.type === 'password' ? 'inputmode="numeric" pattern="[0-9]{6}"' : ''} required></label>`).join('')
+      + (cepat ? '<div class="cepat">' + cepat.map(n => `<button type="button" data-n="${n}">${n === cepat[0] ? 'Uang pas' : rp(n)}</button>`).join('') + '</div><h3 id="kembali"></h3>' : '')
+      + `<button class="go">${tombol}</button><p><button type="button" id="tutup">Batal</button></p></form>`;
+    const f = d.querySelector('form'), akhir = v => { d.close(); selesai(v); };
+    const hitungKembali = () => { if (!cepat) return; const k = f.uang.value - cepat[0]; $('kembali').textContent = f.uang.value ? (k < 0 ? 'Kurang ' + rp(-k) : 'Kembalian ' + rp(k)) : ''; };
+    f.oninput = hitungKembali;
+    f.onclick = e => { if (e.target.dataset.n) { f.uang.value = e.target.dataset.n; hitungKembali(); } };
+    f.onsubmit = e => { e.preventDefault(); const v = {}; kolom.forEach(k => v[k.k] = k.min === undefined ? f[k.k].value.trim().slice(0, 200) : Number(f[k.k].value)); akhir(v); };
+    $('tutup').onclick = () => akhir(null);
+    d.oncancel = () => selesai(null);
+    d.showModal();
+  });
+}
 function gambar() {
   const d = hitung(), list = Object.values(d.barang).sort((a, b) => a.nama.localeCompare(b.nama));
   let h = '';
+  $('judul').textContent = { jual: 'Jualan', bon: 'Buku bon', toko: 'Toko saya', malam: 'Tutup hari' }[halaman];
   if (halaman === 'jual') {
     const total = Object.keys(cart).reduce((t, id) => t + d.barang[id].jual * cart[id], 0);
-    h = '<div class="grid">' + list.map(p => `<button data-a="tambah" data-v="${p.id}">${esc(p.nama)}<b>${rp(p.jual)}</b><small>${p.stok < 0 ? 'Cek stok!' : 'Stok ' + p.stok}</small></button>`).join('') + '</div>'
-      + (list.length ? '' : '<p>Belum ada barang. Tambahkan di Toko.</p>')
+    h = (list.length > 6 ? `<input id="cari" placeholder="Cari barang" value="${esc(cari)}">` : '') + '<div class="grid">' + list.filter(p => p.nama.toLowerCase().includes(cari.toLowerCase())).map(p => `<button data-a="tambah" data-v="${p.id}" class="${cart[p.id] ? 'pilih' : ''}">${esc(p.nama)}<b>${rp(p.jual)}</b><small>${p.stok < 0 ? 'Cek stok!' : 'Stok ' + p.stok}</small></button>`).join('') + '</div>'
+      + (list.length ? '' : '<div class="box"><h3>Selamat datang 👋</h3><p>Mulai dalam 3 langkah:</p><ol><li>Buka <b>Toko</b>, buat PIN.</li><li>Tambah barang beserta stoknya.</li><li>Kembali ke <b>Jual</b>, ketuk barangnya.</li></ol></div>')
       + Object.keys(cart).map(id => `<div class="row"><span>${esc(d.barang[id].nama)} × ${cart[id]}</span><button data-a="kurang" data-v="${id}">−</button></div>`).join('')
       + (total ? `<div class="note"><b>Total ${rp(total)}</b></div><button class="go" data-a="bayar">Bayar tunai</button><p><button data-a="qris">QRIS</button> <button data-a="ngebon">Masukkan bon</button></p>` : '');
   }
@@ -95,64 +125,66 @@ function gambar() {
   }
   $('isi').innerHTML = h; status();
 }
-function jual(cara) {
+async function jual(cara) {
   const d = hitung(), items = Object.keys(cart).map(id => ({ bid: id, n: cart[id], jual: d.barang[id].jual, modal: d.barang[id].modal }));
   const total = items.reduce((t, i) => t + i.n * i.jual, 0);
   if (!total) return;
   let bon = '', info = '';
   if (cara === 'tunai') {
-    const u = angka('Total ' + rp(total) + '. Uang diterima?', total); if (u === null) return;
-    info = 'Kembalian ' + rp(u - total);
+    const v = await form('Total ' + rp(total), [{ k: 'uang', label: 'Uang diterima', min: total }], 'Selesai', [total, ...[10000, 20000, 50000, 100000].filter(n => n > total)]);
+    if (!v) return; info = 'Kembalian ' + rp(v.uang - total);
   }
-  if (cara === 'qris' && !confirm('Uang ' + rp(total) + ' sudah masuk?')) return;
+  if (cara === 'qris') { if (!await form('Uang ' + rp(total) + ' sudah masuk?', [], 'Sudah masuk')) return; info = 'QRIS ' + rp(total); }
   if (cara === 'bon') {
-    bon = teks('Nama yang ngebon?').toUpperCase(); if (!bon) return;
-    const lama = d.bon[bon] || 0;
-    if (lama + total > 100000 && !confirm('Bon ' + bon + ' akan jadi ' + rp(lama + total) + '. Tetap lanjut?')) return;
-    info = 'Dicatat di bon ' + bon;
+    const v = await form('Bon ' + rp(total), [{ k: 'nama', label: 'Nama yang ngebon' }]);
+    if (!v || !v.nama) return; bon = v.nama.toUpperCase();
+    const jadi = (d.bon[bon] || 0) + total;
+    if (jadi > 100000 && !await form('Bon ' + bon + ' akan jadi ' + rp(jadi), [], 'Tetap catat')) return;
+    info = 'Masuk bon ' + bon;
   }
-  if (catat({ j: 'jual', items, total, bon, tunai: cara === 'tunai' })) { cart = {}; gambar(); alert('Tersimpan. ' + info); }
+  if (catat({ j: 'jual', items, total, bon, tunai: cara === 'tunai' })) { cart = {}; cari = ''; toast('✅ Tersimpan. ' + info); }
 }
 const aksi = {
-  tambah: id => { cart[id] = (cart[id] || 0) + 1; },
+  tambah: id => { const sisa = hitung().barang[id].stok; if ((cart[id] || 0) >= sisa) toast('Stok tercatat ' + sisa + '. Cek rak, lalu catat belanja di Toko.'); cart[id] = (cart[id] || 0) + 1; },
   kurang: id => { if (--cart[id] < 1) delete cart[id]; },
   bayar: () => jual('tunai'), qris: () => jual('qris'), ngebon: () => jual('bon'),
-  cicil: nama => { const n = angka('Uang diterima dari ' + nama + '?', 1); if (n === null) return; if (n > hitung().bon[nama]) return alert('Melebihi utangnya.'); catat({ j: 'cicil', nama, n }); },
-  barang: id => {
-    const lama = id && hitung().barang[id];
-    const nama = teks('Nama barang' + (lama ? ' (sekarang: ' + lama.nama + ')' : '')) || (lama && lama.nama); if (!nama) return;
-    const harga = angka('Harga jual satuan?', 1); if (harga === null) return;
-    const modal = angka('Modal satuan? Isi 0 kalau belum tahu', 0); if (modal === null) return;
-    if (modal >= harga && !confirm('Harga jual tidak di atas modal. Tetap simpan?')) return;
-    catat({ j: 'barang', bid: id || crypto.randomUUID(), nama, jual: harga, modal });
+  cicil: async nama => { const sisa = hitung().bon[nama]; const v = await form(nama + ' berutang ' + rp(sisa), [{ k: 'n', label: 'Uang diterima', min: 1, val: sisa }]); if (v && v.n <= sisa) catat({ j: 'cicil', nama, n: v.n }); else if (v) toast('Melebihi utangnya.'); },
+  barang: async id => {
+    const l = id ? hitung().barang[id] : {};
+    const v = await form(id ? 'Ubah barang' : 'Barang baru', [{ k: 'nama', label: 'Nama barang', val: l.nama }, { k: 'jual', label: 'Harga jual satuan', min: 1, val: l.jual },
+      { k: 'modal', label: 'Modal satuan (0 kalau belum tahu)', min: 0, val: l.modal }, ...(id ? [] : [{ k: 'stok', label: 'Stok sekarang', min: 0 }])]);
+    if (!v || !v.nama) return;
+    if (v.modal >= v.jual && !await form('Harga jual tidak di atas modal', [], 'Tetap simpan')) return;
+    const bid = id || crypto.randomUUID();
+    if (catat({ j: 'barang', bid, nama: v.nama, jual: v.jual, modal: v.modal })) { if (v.stok) catat({ j: 'stok', bid, n: v.stok }); toast('✅ Barang tersimpan'); }
   },
-  stok: id => {
-    const dus = angka('Beli berapa dus/pak? (satuan: isi jumlahnya)', 1); if (dus === null) return;
-    const isi = angka('Satu dus/pak isi berapa? (satuan: isi 1)', 1); if (isi === null) return;
-    if (confirm('Tambah ' + dus * isi + ' ke stok?')) catat({ j: 'stok', bid: id, n: dus * isi });
-  },
-  biaya: () => { const ket = teks('Biaya apa?'); if (!ket) return; const n = angka('Berapa rupiah (dari laci)?', 1); if (n !== null) catat({ j: 'biaya', ket, n }); },
-  batal: ref => { if (confirm('Batalkan penjualan ini?')) catat({ j: 'batal', ref }); },
-  sambung: () => {
-    const url = teks2('Alamat web app (akhiran /exec)'); if (!url.startsWith('https://script.google.com/')) return alert('Alamat tidak valid.');
-    const kunci = teks2('Kunci rahasia'); if (!kunci) return;
-    Object.assign(db, { url, kunci, pos: 0 }); db.ev.forEach(e => e.baru = true); simpan(); sinkron();
+  stok: async id => { const v = await form('Belanja stok', [{ k: 'dus', label: 'Jumlah dus/pak (atau satuan)', min: 1 }, { k: 'isi', label: 'Isi per dus/pak (satuan: 1)', min: 1, val: 1 }]); if (v && catat({ j: 'stok', bid: id, n: v.dus * v.isi })) toast('✅ Stok bertambah ' + v.dus * v.isi); },
+  biaya: async () => { const v = await form('Biaya dari uang laci', [{ k: 'ket', label: 'Untuk apa?' }, { k: 'n', label: 'Jumlah', min: 1 }]); if (v && catat({ j: 'biaya', ket: v.ket, n: v.n })) toast('✅ Biaya tercatat'); },
+  batal: async ref => { if (await form('Batalkan penjualan ini?', [], 'Ya, batalkan')) catat({ j: 'batal', ref }); },
+  sambung: async () => {
+    const v = await form('Sambungkan spreadsheet', [{ k: 'url', label: 'Alamat web app (akhiran /exec)' }, { k: 'kunci', label: 'Kunci rahasia' }], 'Sambungkan');
+    if (!v) return;
+    if (!v.url.startsWith('https://script.google.com/')) return toast('Alamat tidak valid.');
+    Object.assign(db, { url: v.url, kunci: v.kunci, pos: 0 }); db.ev.forEach(e => e.baru = true); simpan(); sinkron();
   }
 };
-const teks2 = t => (prompt(t) || '').trim();
 async function buka(t) {
-  if (t === 'toko' || t === 'malam') {
-    const pin = prompt(db.pin ? 'PIN pemilik' : 'Buat PIN pemilik (6 angka)');
-    if (!/^\d{6}$/.test(pin || '')) return;
-    const h = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode('warung' + pin)))).join();
-    if (!db.pin) { db.pin = h; simpan(); } else if (h !== db.pin) return alert('PIN salah.');
+  if ((t === 'toko' || t === 'malam') && Date.now() > buka_sampai) {
+    const v = await form(db.pin ? 'PIN pemilik' : 'Buat PIN pemilik', [{ k: 'pin', label: '6 angka', type: 'password' }], 'Masuk');
+    if (!v || !/^\d{6}$/.test(v.pin)) return;
+    const h = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode('warung' + v.pin)))).join();
+    if (!db.pin) { db.pin = h; simpan(); } else if (h !== db.pin) return toast('PIN salah.');
+    buka_sampai = Date.now() + 3e5;
   }
+  if (t === 'jual') buka_sampai = 0;
   halaman = t; gambar();
 }
-$('isi').onclick = e => { const b = e.target.closest('[data-a]'); if (b && e.detail < 2) { aksi[b.dataset.a](b.dataset.v); gambar(); } };
-document.querySelector('nav').onclick = e => { if (e.target.dataset.t) buka(e.target.dataset.t); };
+function gambar2() { gambar(); document.querySelectorAll('nav button').forEach(b => b.className = b.dataset.t === halaman ? 'aktif' : ''); }
+$('isi').onclick = async e => { const b = e.target.closest('[data-a]'); if (b && e.detail < 2) { await aksi[b.dataset.a](b.dataset.v); gambar(); } };
+$('isi').oninput = e => { if (e.target.id === 'cari') { cari = e.target.value; gambar(); const c = $('cari'); c.focus(); c.setSelectionRange(cari.length, cari.length); } };
+document.querySelector('nav').onclick = async e => { const b = e.target.closest('[data-t]'); if (b) { await buka(b.dataset.t); gambar2(); } };
 window.addEventListener('online', sinkron); setInterval(sinkron, 30000);
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
-gambar(); sinkron();
+gambar2(); sinkron();
 </script></body></html>
