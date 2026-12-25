@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Kasir Warung</title>
+<link rel="manifest" href="manifest.json"><link rel="apple-touch-icon" href="icon-192.png">
+<style>
+:root{--bg:#f2f4f1;--card:#fff;--ink:#1d2b24;--line:#c9d2cb;--go:#14663f;--hi:#f6c445}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#121814;--card:#1d2621;--ink:#e9f1ec;--line:#3a473f}}
+*{box-sizing:border-box}
+body{max-width:760px;margin:auto;padding:10px 10px 90px;background:var(--bg);color:var(--ink);font:18px/1.4 system-ui,sans-serif}
+input,select,button{font:inherit;min-height:48px;padding:8px 12px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink)}
+input,select{width:100%;margin:4px 0}
+.go{background:var(--go);color:#fff;width:100%;font-weight:700}
+.row{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px 0;border-bottom:1px solid var(--line)}.row span{flex:1}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:8px}.grid button{min-height:92px;text-align:left}.grid b{display:block}
+.note{background:var(--hi);color:#1d2b24;border-radius:10px;padding:10px 12px;margin:8px 0}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;gap:4px;padding:8px;background:var(--card)}nav button{flex:1;padding:4px}
+</style></head><body>
+<small id="status"></small><main id="isi"></main>
+<nav><button data-t="jual">Jual</button><button data-t="bon">Bon</button><button data-t="toko">Toko</button><button data-t="malam">Tutup hari</button></nav>
+<script>
+const $ = id => document.getElementById(id), KEY = 'warungV2';
+const rp = n => 'Rp' + Number(n).toLocaleString('id-ID');
+const esc = s => String(s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+let db = JSON.parse(localStorage.getItem(KEY) || '{"ev":[],"url":"","kunci":"","pos":0,"pin":""}');
+let cart = {}, halaman = 'jual', kirim = false;
+const simpan = () => { try { localStorage.setItem(KEY, JSON.stringify(db)); return true; } catch (e) { alert('GAGAL menyimpan. Cek memori perangkat.'); return false; } };
+// Semua data berupa catatan kejadian; stok dan bon dihitung dari catatan itu.
+function hitung() {
+  const barang = {}, bon = {}, batal = new Set(db.ev.filter(e => e.j === 'batal').map(e => e.ref));
+  const ev = [...db.ev].sort((a, b) => a.t - b.t);
+  ev.forEach(e => { if (e.j === 'barang') barang[e.bid] = Object.assign(barang[e.bid] || { stok: 0 }, { id: e.bid, nama: e.nama, jual: e.jual, modal: e.modal }); });
+  ev.forEach(e => {
+    if (batal.has(e.id)) return;
+    if (e.j === 'stok' && barang[e.bid]) barang[e.bid].stok += e.n;
+    if (e.j === 'jual') { e.items.forEach(i => { if (barang[i.bid]) barang[i.bid].stok -= i.n; }); if (e.bon) bon[e.bon] = (bon[e.bon] || 0) + e.total; }
+    if (e.j === 'cicil') bon[e.nama] = (bon[e.nama] || 0) - e.n;
+  });
+  return { barang, bon, ev: ev.filter(e => !batal.has(e.id)) };
+}
+function catat(e) {
+  Object.assign(e, { id: crypto.randomUUID(), t: Date.now(), baru: true });
+  db.ev.push(e);
+  if (!simpan()) { db.ev.pop(); return false; }
+  sinkron(); return true;
+}
+function status(pesan) {
+  const n = db.ev.filter(e => e.baru).length;
+  $('status').textContent = pesan || (!db.url ? 'Tersimpan di perangkat ini saja' : n ? n + ' catatan belum terkirim' : 'Semua catatan terkirim');
+}
+async function sinkron() {
+  status();
+  if (!db.url || kirim || !navigator.onLine) return;
+  kirim = true;
+  try {
+    const keluar = db.ev.filter(e => e.baru).slice(0, 100);
+    const r = await (await fetch(db.url, { method: 'POST', body: JSON.stringify({ kunci: db.kunci, pos: db.pos, ev: keluar.map(({ baru, ...e }) => e) }) })).json();
+    if (!r.ok) throw new Error(r.pesan);
+    const terkirim = new Set(keluar.map(e => e.id)), ada = new Set(db.ev.map(e => e.id));
+    db.ev.forEach(e => { if (terkirim.has(e.id)) delete e.baru; });
+    r.ev.forEach(e => { if (!ada.has(e.id)) db.ev.push(e); });
+    db.pos = r.pos; simpan(); status();
+    if (halaman === 'jual' && !Object.keys(cart).length) gambar();
+  } catch (e) { status('Belum bisa mengirim, dicoba lagi nanti'); }
+  kirim = false;
+}
+const angka = (t, min) => { const s = prompt(t), n = Number(s); if (s === null) return null; if (!Number.isInteger(n) || n < min || n > 1e8) { alert('Isi angka bulat yang wajar.'); return null; } return n; };
+const teks = t => (prompt(t) || '').trim().slice(0, 40);
+function gambar() {
+  const d = hitung(), list = Object.values(d.barang).sort((a, b) => a.nama.localeCompare(b.nama));
+  let h = '';
+  if (halaman === 'jual') {
+    const total = Object.keys(cart).reduce((t, id) => t + d.barang[id].jual * cart[id], 0);
+    h = '<div class="grid">' + list.map(p => `<button data-a="tambah" data-v="${p.id}">${esc(p.nama)}<b>${rp(p.jual)}</b><small>${p.stok < 0 ? 'Cek stok!' : 'Stok ' + p.stok}</small></button>`).join('') + '</div>'
+      + (list.length ? '' : '<p>Belum ada barang. Tambahkan di Toko.</p>')
+      + Object.keys(cart).map(id => `<div class="row"><span>${esc(d.barang[id].nama)} × ${cart[id]}</span><button data-a="kurang" data-v="${id}">−</button></div>`).join('')
+      + (total ? `<div class="note"><b>Total ${rp(total)}</b></div><button class="go" data-a="bayar">Bayar tunai</button><p><button data-a="qris">QRIS</button> <button data-a="ngebon">Masukkan bon</button></p>` : '');
+  }
+  if (halaman === 'bon') h = '<h2>Belum lunas</h2>' + (Object.entries(d.bon).filter(x => x[1] > 0).map(([n, v]) => `<div class="row"><span>${esc(n)}<br><b>${rp(v)}</b></span><button data-a="cicil" data-v="${esc(n)}">Terima uang</button></div>`).join('') || '<p>Tidak ada bon.</p>');
+  if (halaman === 'toko') h = '<button class="go" data-a="barang">Tambah barang</button>'
+    + list.map(p => `<div class="row"><span>${esc(p.nama)}<br><small>Stok ${p.stok}${p.modal ? '' : ', modal belum diisi'}</small></span><button data-a="stok" data-v="${p.id}">Belanja</button><button data-a="barang" data-v="${p.id}">Ubah</button></div>`).join('')
+    + `<p><button data-a="biaya">Catat biaya</button> <button data-a="sambung">Sambungkan spreadsheet</button></p><h3>Penjualan terakhir</h3>`
+    + d.ev.filter(e => e.j === 'jual').slice(-5).reverse().map(e => `<div class="row"><span>${new Date(e.t).toLocaleString('id-ID')}<br>${rp(e.total)}${e.bon ? ' bon ' + esc(e.bon) : ''}</span><button data-a="batal" data-v="${e.id}">Batalkan</button></div>`).join('');
+  if (halaman === 'malam') {
+    const awal = new Date().setHours(0, 0, 0, 0), hari = d.ev.filter(e => e.t >= awal);
+    let laci = 0, omzet = 0, untung = 0, kosong = false;
+    hari.forEach(e => {
+      if (e.j === 'jual') { omzet += e.total; if (e.tunai) laci += e.total; e.items.forEach(i => { if (i.modal) untung += (i.jual - i.modal) * i.n; else kosong = true; }); }
+      if (e.j === 'cicil') laci += e.n;
+      if (e.j === 'biaya') { untung -= e.n; laci -= e.n; }
+    });
+    const tipis = list.filter(p => p.stok <= 5).map(p => esc(p.nama) + ' ' + p.stok).join(', ');
+    const utang = Object.entries(d.bon).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]);
+    h = `<h2>Hari ini</h2><div class="note">Uang laci harusnya bertambah <b>${rp(laci)}</b> dari modal kembalian.</div>
+      <p>Penjualan ${rp(omzet)}. Perkiraan untung setelah biaya ${rp(untung)}${kosong ? ' (belum lengkap, ada modal kosong)' : ''}.</p>
+      <p><b>Belanja lagi:</b> ${tipis || 'belum perlu'}.</p><p><b>Bon:</b> ${utang.length ? utang.length + ' orang, terbesar ' + esc(utang[0][0]) + ' ' + rp(utang[0][1]) : 'lunas semua'}.</p>`;
+  }
+  $('isi').innerHTML = h; status();
+}
+function jual(cara) {
+  const d = hitung(), items = Object.keys(cart).map(id => ({ bid: id, n: cart[id], jual: d.barang[id].jual, modal: d.barang[id].modal }));
+  const total = items.reduce((t, i) => t + i.n * i.jual, 0);
+  if (!total) return;
+  let bon = '', info = '';
+  if (cara === 'tunai') {
+    const u = angka('Total ' + rp(total) + '. Uang diterima?', total); if (u === null) return;
+    info = 'Kembalian ' + rp(u - total);
+  }
+  if (cara === 'qris' && !confirm('Uang ' + rp(total) + ' sudah masuk?')) return;
+  if (cara === 'bon') {
+    bon = teks('Nama yang ngebon?').toUpperCase(); if (!bon) return;
+    const lama = d.bon[bon] || 0;
+    if (lama + total > 100000 && !confirm('Bon ' + bon + ' akan jadi ' + rp(lama + total) + '. Tetap lanjut?')) return;
+    info = 'Dicatat di bon ' + bon;
+  }
+  if (catat({ j: 'jual', items, total, bon, tunai: cara === 'tunai' })) { cart = {}; gambar(); alert('Tersimpan. ' + info); }
+}
+const aksi = {
+  tambah: id => { cart[id] = (cart[id] || 0) + 1; },
+  kurang: id => { if (--cart[id] < 1) delete cart[id]; },
+  bayar: () => jual('tunai'), qris: () => jual('qris'), ngebon: () => jual('bon'),
+  cicil: nama => { const n = angka('Uang diterima dari ' + nama + '?', 1); if (n === null) return; if (n > hitung().bon[nama]) return alert('Melebihi utangnya.'); catat({ j: 'cicil', nama, n }); },
+  barang: id => {
+    const lama = id && hitung().barang[id];
+    const nama = teks('Nama barang' + (lama ? ' (sekarang: ' + lama.nama + ')' : '')) || (lama && lama.nama); if (!nama) return;
+    const harga = angka('Harga jual satuan?', 1); if (harga === null) return;
+    const modal = angka('Modal satuan? Isi 0 kalau belum tahu', 0); if (modal === null) return;
+    if (modal >= harga && !confirm('Harga jual tidak di atas modal. Tetap simpan?')) return;
+    catat({ j: 'barang', bid: id || crypto.randomUUID(), nama, jual: harga, modal });
+  },
+  stok: id => {
+    const dus = angka('Beli berapa dus/pak? (satuan: isi jumlahnya)', 1); if (dus === null) return;
+    const isi = angka('Satu dus/pak isi berapa? (satuan: isi 1)', 1); if (isi === null) return;
+    if (confirm('Tambah ' + dus * isi + ' ke stok?')) catat({ j: 'stok', bid: id, n: dus * isi });
+  },
+  biaya: () => { const ket = teks('Biaya apa?'); if (!ket) return; const n = angka('Berapa rupiah (dari laci)?', 1); if (n !== null) catat({ j: 'biaya', ket, n }); },
+  batal: ref => { if (confirm('Batalkan penjualan ini?')) catat({ j: 'batal', ref }); },
+  sambung: () => {
+    const url = teks2('Alamat web app (akhiran /exec)'); if (!url.startsWith('https://script.google.com/')) return alert('Alamat tidak valid.');
+    const kunci = teks2('Kunci rahasia'); if (!kunci) return;
+    Object.assign(db, { url, kunci, pos: 0 }); db.ev.forEach(e => e.baru = true); simpan(); sinkron();
+  }
+};
+const teks2 = t => (prompt(t) || '').trim();
+async function buka(t) {
+  if (t === 'toko' || t === 'malam') {
+    const pin = prompt(db.pin ? 'PIN pemilik' : 'Buat PIN pemilik (6 angka)');
+    if (!/^\d{6}$/.test(pin || '')) return;
+    const h = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode('warung' + pin)))).join();
+    if (!db.pin) { db.pin = h; simpan(); } else if (h !== db.pin) return alert('PIN salah.');
+  }
+  halaman = t; gambar();
+}
+$('isi').onclick = e => { const b = e.target.closest('[data-a]'); if (b && e.detail < 2) { aksi[b.dataset.a](b.dataset.v); gambar(); } };
+document.querySelector('nav').onclick = e => { if (e.target.dataset.t) buka(e.target.dataset.t); };
+window.addEventListener('online', sinkron); setInterval(sinkron, 30000);
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
+gambar(); sinkron();
+</script></body></html>
